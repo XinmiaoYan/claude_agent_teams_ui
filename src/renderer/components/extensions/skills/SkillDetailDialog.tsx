@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { api } from '@renderer/api';
 import { CodeBlockViewer } from '@renderer/components/chat/viewers/CodeBlockViewer';
@@ -42,6 +43,7 @@ export const SkillDetailDialog = ({
   onEdit,
   onDeleted,
 }: SkillDetailDialogProps): React.JSX.Element => {
+  const { t } = useTranslation();
   const fetchSkillDetail = useStore((s) => s.fetchSkillDetail);
   const deleteSkill = useStore((s) => s.deleteSkill);
   const detail = useStore((s) => (skillId ? s.skillsDetailsById[skillId] : undefined));
@@ -75,13 +77,15 @@ export const SkillDetailDialog = ({
   }
 
   function formatScopeLabel(scope: 'user' | 'project'): string {
-    return scope === 'project' ? 'This project only' : 'Your personal skills';
+    return scope === 'project'
+      ? t('extensions.skills.This project only')
+      : t('extensions.skills.Your personal skills');
   }
 
   function formatInvocationLabel(invocationMode: 'auto' | 'manual-only'): string {
     return invocationMode === 'manual-only'
-      ? 'Claude will only use this when you explicitly ask for it.'
-      : 'Claude can pick this automatically when it matches the task.';
+      ? t('extensions.skills.Claude will only use this when you explicitly ask for it.')
+      : t('extensions.skills.Claude can pick this automatically when it matches the task.');
   }
 
   async function handleDelete(): Promise<void> {
@@ -96,7 +100,9 @@ export const SkillDetailDialog = ({
       setDeleteConfirmOpen(false);
       onDeleted();
     } catch (error) {
-      setDeleteError(error instanceof Error ? error.message : 'Failed to delete skill');
+      setDeleteError(
+        error instanceof Error ? error.message : t('extensions.skills.Failed to delete skill')
+      );
     } finally {
       setDeleteLoading(false);
     }
@@ -106,14 +112,17 @@ export const SkillDetailDialog = ({
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="max-w-4xl">
         <DialogHeader>
-          <DialogTitle>{item?.name ?? 'Skill details'}</DialogTitle>
+          <DialogTitle>{item?.name ?? t('extensions.skills.Skill details')}</DialogTitle>
           <DialogDescription>
-            {item?.description ?? 'Inspect discovered skill metadata and raw instructions.'}
+            {item?.description ??
+              t('extensions.skills.Inspect discovered skill metadata and raw instructions.')}
           </DialogDescription>
         </DialogHeader>
 
         {(loading || (open && skillId && detail === undefined)) && (
-          <p className="text-sm text-text-muted">Loading skill details...</p>
+          <p className="text-sm text-text-muted">
+            {t('extensions.skills.skillDetailDialog.loadingSkillDetails')}
+          </p>
         )}
 
         {!loading && detailError && (
@@ -127,7 +136,7 @@ export const SkillDetailDialog = ({
                   void fetchSkillDetail(skillId, projectPath ?? undefined).catch(() => undefined);
                 }}
               >
-                Retry
+                {t('extensions.skills.Retry')}
               </Button>
             )}
           </div>
@@ -135,7 +144,7 @@ export const SkillDetailDialog = ({
 
         {!loading && !detailError && detail === null && (
           <div className="rounded-md border border-red-500/30 bg-red-500/5 p-4 text-sm text-red-400">
-            Unable to load this skill.
+            {t('extensions.skills.Unable to load this skill.')}
           </div>
         )}
 
@@ -148,19 +157,33 @@ export const SkillDetailDialog = ({
             )}
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="outline">{formatScopeLabel(item.scope)}</Badge>
-              <Badge variant="outline">Stored in {formatRootKind(item.rootKind)}</Badge>
-              <Badge variant="secondary">
-                {item.invocationMode === 'manual-only' ? 'Manual use' : 'Auto use'}
+              <Badge variant="outline">
+                {t('extensions.skills.skillDetailDialog.storedAt')} {formatRootKind(item.rootKind)}
               </Badge>
-              {item.flags.hasScripts && <Badge variant="destructive">Has scripts</Badge>}
-              {item.flags.hasReferences && <Badge variant="secondary">References</Badge>}
-              {item.flags.hasAssets && <Badge variant="secondary">Assets</Badge>}
+              <Badge variant="secondary">
+                {item.invocationMode === 'manual-only'
+                  ? t('extensions.skills.skillDetailDialog.manualUse')
+                  : t('extensions.skills.skillDetailDialog.autoUse')}
+              </Badge>
+              {item.flags.hasScripts && (
+                <Badge variant="destructive">
+                  {t('extensions.skills.skillDetailDialog.hasScripts')}
+                </Badge>
+              )}
+              {item.flags.hasReferences && (
+                <Badge variant="secondary">
+                  {t('extensions.skills.skillDetailDialog.references')}
+                </Badge>
+              )}
+              {item.flags.hasAssets && (
+                <Badge variant="secondary">{t('extensions.skills.skillDetailDialog.assets')}</Badge>
+              )}
             </div>
 
             {item.issues.length > 0 && (
               <div className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-4">
                 <p className="text-sm font-medium text-amber-700 dark:text-amber-300">
-                  Review this skill carefully before using it
+                  {t('extensions.skills.skillDetailDialog.reviewCarefully')}
                 </p>
                 {item.issues.map((issue, index) => (
                   <div
@@ -177,28 +200,28 @@ export const SkillDetailDialog = ({
             <div className="grid gap-3 rounded-lg border border-border p-4 md:grid-cols-3">
               <div className="space-y-1">
                 <p className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                  Who can use it
+                  {t('extensions.skills.Who can use it')}
                 </p>
                 <p className="text-sm text-text">{formatScopeLabel(item.scope)}</p>
               </div>
               <div className="space-y-1">
                 <p className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                  How Claude uses it
+                  {t('extensions.skills.How Claude uses it')}
                 </p>
                 <p className="text-sm text-text">{formatInvocationLabel(item.invocationMode)}</p>
               </div>
               <div className="space-y-1">
                 <p className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                  What comes with it
+                  {t('extensions.skills.What comes with it')}
                 </p>
                 <p className="text-sm text-text">
                   {[
-                    item.flags.hasReferences ? 'references' : null,
-                    item.flags.hasScripts ? 'scripts' : null,
-                    item.flags.hasAssets ? 'assets' : null,
+                    item.flags.hasReferences ? t('extensions.skills.references') : null,
+                    item.flags.hasScripts ? t('extensions.skills.scripts') : null,
+                    item.flags.hasAssets ? t('extensions.skills.assets') : null,
                   ]
                     .filter(Boolean)
-                    .join(', ') || 'Just the skill instructions'}
+                    .join(', ') || t('extensions.skills.Just the skill instructions')}
                 </p>
               </div>
             </div>
@@ -206,7 +229,7 @@ export const SkillDetailDialog = ({
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" size="sm" onClick={onEdit}>
                 <Pencil className="mr-1.5 size-3.5" />
-                Edit Skill
+                {t('extensions.skills.Edit Skill')}
               </Button>
               <Button
                 variant="outline"
@@ -215,7 +238,7 @@ export const SkillDetailDialog = ({
                 disabled={deleteLoading}
               >
                 <Trash2 className="mr-1.5 size-3.5" />
-                {deleteLoading ? 'Deleting...' : 'Delete'}
+                {deleteLoading ? t('extensions.skills.Deleting...') : t('extensions.skills.Delete')}
               </Button>
             </div>
 
@@ -232,13 +255,17 @@ export const SkillDetailDialog = ({
               <div className="space-y-4">
                 <div className="rounded-lg border border-border p-3 text-sm text-text-secondary">
                   <div className="space-y-2">
-                    <p className="font-medium text-text">Stored at</p>
+                    <p className="font-medium text-text">
+                      {t('extensions.skills.skillDetailDialog.storedAt')}
+                    </p>
                     <p className="break-all text-xs text-text-muted">{item.skillDir}</p>
                   </div>
 
                   {detail.scriptFiles.length > 0 && (
                     <div className="mt-4 space-y-1">
-                      <p className="font-medium text-text">Scripts</p>
+                      <p className="font-medium text-text">
+                        {t('extensions.skills.skillDetailDialog.scripts')}
+                      </p>
                       {detail.scriptFiles.map((file) => (
                         <p key={file} className="text-xs text-text-muted">
                           {file}
@@ -249,7 +276,9 @@ export const SkillDetailDialog = ({
 
                   {detail.referencesFiles.length > 0 && (
                     <div className="mt-4 space-y-1">
-                      <p className="font-medium text-text">References</p>
+                      <p className="font-medium text-text">
+                        {t('extensions.skills.skillDetailDialog.references')}
+                      </p>
                       {detail.referencesFiles.map((file) => (
                         <p key={file} className="text-xs text-text-muted">
                           {file}
@@ -260,7 +289,9 @@ export const SkillDetailDialog = ({
 
                   {detail.assetFiles.length > 0 && (
                     <div className="mt-4 space-y-1">
-                      <p className="font-medium text-text">Assets</p>
+                      <p className="font-medium text-text">
+                        {t('extensions.skills.skillDetailDialog.assets')}
+                      </p>
                       {detail.assetFiles.map((file) => (
                         <p key={file} className="text-xs text-text-muted">
                           {file}
@@ -272,7 +303,7 @@ export const SkillDetailDialog = ({
 
                 <details className="rounded-lg border border-border p-3 text-sm text-text-secondary">
                   <summary className="cursor-pointer font-medium text-text">
-                    Advanced file details
+                    {t('extensions.skills.Advanced file details')}
                   </summary>
                   <div className="mt-3 space-y-3">
                     <div className="flex flex-wrap gap-2">
@@ -282,7 +313,7 @@ export const SkillDetailDialog = ({
                         onClick={() => void api.showInFolder(item.skillFile)}
                       >
                         <FolderOpen className="mr-1.5 size-3.5" />
-                        Open Folder
+                        {t('extensions.skills.Open Folder')}
                       </Button>
                       <Button
                         variant="outline"
@@ -290,7 +321,7 @@ export const SkillDetailDialog = ({
                         onClick={() => void api.openPath(item.skillFile, projectPath ?? undefined)}
                       >
                         <ExternalLink className="mr-1.5 size-3.5" />
-                        Open SKILL.md
+                        {t('extensions.skills.Open SKILL.md')}
                       </Button>
                     </div>
                     <CodeBlockViewer
@@ -309,17 +340,23 @@ export const SkillDetailDialog = ({
       <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete skill?</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t('extensions.skills.skillDetailDialog.deleteSkillQuestion')}
+            </AlertDialogTitle>
             <AlertDialogDescription>
               {item
-                ? `Delete "${item.name}" and move it to Trash? You can restore it later from Trash if needed.`
-                : 'Delete this skill and move it to Trash?'}
+                ? t('extensions.skills.skillDetailDialog.deleteNamedSkill', { name: item.name })
+                : t('extensions.skills.skillDetailDialog.deleteSkillConfirm')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteLoading}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleteLoading}>
+              {t('extensions.skills.skillDetailDialog.cancel')}
+            </AlertDialogCancel>
             <AlertDialogAction onClick={() => void handleDelete()} disabled={deleteLoading}>
-              {deleteLoading ? 'Deleting...' : 'Delete Skill'}
+              {deleteLoading
+                ? t('extensions.skills.skillDetailDialog.deleting')
+                : t('extensions.skills.skillDetailDialog.deleteSkill')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

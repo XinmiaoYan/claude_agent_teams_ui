@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { api } from '@renderer/api';
 import { MemberExecutionLog } from '@renderer/components/team/members/MemberExecutionLog';
@@ -107,6 +108,7 @@ export const MemberLogsTab = ({
   showLeadPreview = false,
   onPreviewOnlineChange,
 }: MemberLogsTabProps): React.JSX.Element => {
+  const { t } = useTranslation();
   const MIN_REFRESH_VISIBLE_MS = 250;
   const intervalsKey = useMemo(
     () => (taskWorkIntervals ? JSON.stringify(taskWorkIntervals) : ''),
@@ -427,23 +429,38 @@ export const MemberLogsTab = ({
     setDetailLoading(false);
   }, [expandedId, expandedLogSummary]);
 
+  const fetchDetailForLog = useCallback(
+    async (
+      log: MemberLogSummary,
+      options?: { bypassCache?: boolean }
+    ): Promise<EnhancedChunk[] | null> => {
+      if (log.kind === 'subagent') {
+        const d = await api.getSubagentDetail(
+          log.projectId,
+          log.sessionId,
+          log.subagentId,
+          options
+        );
+        return d?.chunks ?? null;
+      }
+      const d = await api.getSessionDetail(log.projectId, log.sessionId, options);
+      return d ? asEnhancedChunkArray(d.chunks) : null;
+    },
+    []
+  );
+
+  // ---- Initial data loads (non-polling) ----
+
   useEffect(() => {
     let cancelled = false;
-    const shouldAutoRefresh = taskId != null && taskStatus === 'in_progress';
 
     const load = async (): Promise<void> => {
-      let didBeginRefreshing = false;
       try {
         if (taskId == null && !memberName) {
           if (!cancelled) setLogs([]);
           return;
         }
-        if (!hasLoadedRef.current) {
-          setLoading(true);
-        } else {
-          beginRefreshing();
-          didBeginRefreshing = true;
-        }
+        setLoading(true);
         setError(null);
 
         const result =
@@ -468,41 +485,17 @@ export const MemberLogsTab = ({
       } finally {
         if (!cancelled) {
           setLoading(false);
-          if (didBeginRefreshing) endRefreshing();
         }
       }
     };
 
     void load();
 
-    const interval = shouldAutoRefresh ? setInterval(() => void load(), 5000) : null;
-
     return () => {
       cancelled = true;
-      if (interval) clearInterval(interval);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intervalsKey + taskSince drive refresh; deps intentionally minimal to avoid refetch loops
   }, [teamName, memberName, taskId, taskOwner, taskStatus, intervalsKey, taskSince]);
-
-  const fetchDetailForLog = useCallback(
-    async (
-      log: MemberLogSummary,
-      options?: { bypassCache?: boolean }
-    ): Promise<EnhancedChunk[] | null> => {
-      if (log.kind === 'subagent') {
-        const d = await api.getSubagentDetail(
-          log.projectId,
-          log.sessionId,
-          log.subagentId,
-          options
-        );
-        return d?.chunks ?? null;
-      }
-      const d = await api.getSessionDetail(log.projectId, log.sessionId, options);
-      return d ? asEnhancedChunkArray(d.chunks) : null;
-    },
-    []
-  );
 
   useEffect(() => {
     if (!shouldShowPreview) {
@@ -533,64 +526,112 @@ export const MemberLogsTab = ({
   }, [fetchDetailForLog, previewLog, shouldShowPreview, intervalsKey]);
 
   useEffect(() => {
-    if (!shouldShowPreview) return;
-    if (!previewLog) return;
-
-    const shouldAutoRefreshPreview = taskStatus === 'in_progress' || previewLog.isOngoing;
-    if (!shouldAutoRefreshPreview) return;
-
-    let cancelled = false;
-    const interval = setInterval(async () => {
-      beginRefreshing();
-      try {
-        const next = await fetchDetailForLog(previewLog, { bypassCache: true });
-        if (cancelled) return;
-        const filtered = taskId ? filterChunksByWorkIntervals(next, taskWorkIntervals) : next;
-        setPreviewChunks(filtered ? [...filtered] : null);
-      } catch {
-        // keep last successful preview
-      } finally {
-        endRefreshing();
-      }
-    }, 5000);
-
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [
-    beginRefreshing,
-    endRefreshing,
-    fetchDetailForLog,
-    previewLog,
-    shouldShowPreview,
-    taskStatus,
-    intervalsKey,
-  ]);
-
-  useEffect(() => {
-    const shouldAutoRefreshSummary = taskId != null && taskStatus === 'in_progress';
     if (!expandedLogSummary) return;
+    const shouldAutoRefreshSummary = taskId != null && taskStatus === 'in_progress';
     if (!shouldAutoRefreshSummary && !expandedLogSummary.isOngoing) return;
 
     let cancelled = false;
-
-    const refreshDetail = async (): Promise<void> => {
-      beginRefreshing();
+    const loadDetail = async (): Promise<void> => {
       try {
         const next = await fetchDetailForLog(expandedLogSummary, { bypassCache: true });
         if (cancelled) return;
         const filtered = taskId ? filterChunksByWorkIntervals(next, taskWorkIntervals) : next;
         setDetailChunks(filtered ? [...filtered] : null);
       } catch {
-        // Keep last successful data; avoid flicker during transient errors.
+        // Keep last successful data
+      }
+    };
+    void loadDetail();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- initial load only, polling handled by consolidated interval
+  }, [expandedLogSummary, fetchDetailForLog, taskId, taskStatus, intervalsKey]);
+
+  // ---- Consolidated polling interval: logs + preview + detail in ONE timer ----
+
+  useEffect(() => {
+    const shouldAutoRefreshLogs = taskId != null && taskStatus === 'in_progress';
+    const shouldAutoRefreshPreview =
+      shouldShowPreview && previewLog && (taskStatus === 'in_progress' || previewLog.isOngoing);
+    const shouldAutoRefreshDetail =
+      expandedLogSummary && (shouldAutoRefreshLogs || expandedLogSummary.isOngoing);
+
+    if (!shouldAutoRefreshLogs && !shouldAutoRefreshPreview && !shouldAutoRefreshDetail) return;
+
+    let cancelled = false;
+
+    const refreshAll = async (): Promise<void> => {
+      beginRefreshing();
+      try {
+        const promises: Promise<void>[] = [];
+
+        if (shouldAutoRefreshLogs) {
+          promises.push(
+            (async () => {
+              try {
+                const result =
+                  taskId != null
+                    ? await api.teams.getLogsForTask(teamName, taskId, {
+                        owner: taskOwner,
+                        status: taskStatus,
+                        intervals: taskWorkIntervals,
+                        since: taskSince,
+                      })
+                    : await api.teams.getMemberLogs(teamName, memberName!);
+                if (!cancelled) {
+                  setLogs(Array.isArray(result) ? [...result] : []);
+                }
+              } catch {
+                // keep last successful logs
+              }
+            })()
+          );
+        }
+
+        if (shouldAutoRefreshPreview && previewLog) {
+          promises.push(
+            (async () => {
+              try {
+                const next = await fetchDetailForLog(previewLog, { bypassCache: true });
+                if (!cancelled) {
+                  const filtered = taskId
+                    ? filterChunksByWorkIntervals(next, taskWorkIntervals)
+                    : next;
+                  setPreviewChunks(filtered ? [...filtered] : null);
+                }
+              } catch {
+                // keep last successful preview
+              }
+            })()
+          );
+        }
+
+        if (shouldAutoRefreshDetail && expandedLogSummary) {
+          promises.push(
+            (async () => {
+              try {
+                const next = await fetchDetailForLog(expandedLogSummary, { bypassCache: true });
+                if (!cancelled) {
+                  const filtered = taskId
+                    ? filterChunksByWorkIntervals(next, taskWorkIntervals)
+                    : next;
+                  setDetailChunks(filtered ? [...filtered] : null);
+                }
+              } catch {
+                // keep last successful detail
+              }
+            })()
+          );
+        }
+
+        await Promise.all(promises);
       } finally {
-        endRefreshing();
+        if (!cancelled) endRefreshing();
       }
     };
 
-    void refreshDetail();
-    const interval = setInterval(() => void refreshDetail(), 5000);
+    const interval = setInterval(() => void refreshAll(), 5000);
 
     return () => {
       cancelled = true;
@@ -601,8 +642,15 @@ export const MemberLogsTab = ({
     endRefreshing,
     expandedLogSummary,
     fetchDetailForLog,
+    memberName,
+    previewLog,
+    shouldShowPreview,
     taskId,
+    taskOwner,
+    taskSince,
     taskStatus,
+    taskWorkIntervals,
+    teamName,
     intervalsKey,
   ]);
 
@@ -639,7 +687,7 @@ export const MemberLogsTab = ({
     return (
       <div className="flex items-center justify-center gap-2 py-8 text-xs text-[var(--color-text-muted)]">
         <Loader2 size={14} className="animate-spin" />
-        Searching logs...
+        {t('members.logs.searchingLogs')}
       </div>
     );
   }
@@ -657,13 +705,13 @@ export const MemberLogsTab = ({
     return (
       <div className="py-8 text-center text-xs text-[var(--color-text-muted)]">
         <FileText size={20} className="mx-auto mb-2 opacity-40" />
-        No logs found
+        {t('members.logs.noLogsFound')}
         <p className="mt-1 text-[10px] opacity-60">
           {taskId != null
             ? taskStatus === 'in_progress'
-              ? 'Task is in progress — waiting for session activity (auto-refreshing)...'
-              : 'No session activity for this task yet'
-            : 'This member has no recorded session activity yet'}
+              ? t('members.logs.taskInProgressWaiting')
+              : t('members.logs.noSessionActivityTask')
+            : t('members.logs.noSessionActivityMember')}
         </p>
       </div>
     );
@@ -708,6 +756,7 @@ const LogCard = ({
   detailLoading,
   onToggle,
 }: LogCardProps): React.JSX.Element => {
+  const { t } = useTranslation();
   const createdAgo = formatRelativeTime(log.startTime);
   const lastActivityTime = useMemo(() => {
     const startMs = new Date(log.startTime).getTime();
@@ -757,8 +806,7 @@ const LogCard = ({
                       </span>
                     </TooltipTrigger>
                     <TooltipContent side="top" className="max-w-[240px] text-center">
-                      Full team lead session logs — useful for global orchestration context, not
-                      specific to this agent
+                      {t('members.logs.leadSessionTooltip')}
                     </TooltipContent>
                   </Tooltip>
                 )}
@@ -770,7 +818,9 @@ const LogCard = ({
                       <Clock size={10} />
                       {updatedAgo}
                     </span>
-                    <span style={{ opacity: 0.4 }}>started {createdAgo}</span>
+                    <span style={{ opacity: 0.4 }}>
+                      {t('members.logs.started')} {createdAgo}
+                    </span>
                   </>
                 ) : (
                   <span className="flex items-center gap-1">
@@ -784,7 +834,9 @@ const LogCard = ({
                   {log.messageCount}
                 </span>
                 {log.isOngoing && (
-                  <span className="rounded-full bg-green-500/20 px-1.5 text-green-400">active</span>
+                  <span className="rounded-full bg-green-500/20 px-1.5 text-green-400">
+                    {t('members.logs.active')}
+                  </span>
                 )}
               </div>
               {log.lastOutputPreview && !expanded && (
@@ -798,7 +850,9 @@ const LogCard = ({
             </div>
           </button>
         </TooltipTrigger>
-        <TooltipContent side="bottom">{expanded ? 'Hide details' : 'Show details'}</TooltipContent>
+        <TooltipContent side="bottom">
+          {expanded ? t('members.logs.hideDetails') : t('members.logs.showDetails')}
+        </TooltipContent>
       </Tooltip>
 
       {expanded && (
@@ -806,12 +860,12 @@ const LogCard = ({
           {detailLoading && (
             <div className="flex items-center gap-2 py-4 text-xs text-[var(--color-text-muted)]">
               <Loader2 size={12} className="animate-spin" />
-              Loading details...
+              {t('members.logs.loadingDetails')}
             </div>
           )}
           {!detailLoading && !detailChunks && (
             <div className="py-4 text-xs text-[var(--color-text-muted)]">
-              Failed to load details
+              {t('members.logs.failedToLoadDetails')}
             </div>
           )}
           {!detailLoading && detailChunks && (
